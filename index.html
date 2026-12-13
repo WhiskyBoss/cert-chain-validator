@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>憑證信任鏈驗證實驗室 Certificate Chain Validator</title>
+<style>
+:root{--bg:#0f1420;--card:#1a2233;--card2:#141b29;--ink:#e8edf7;--mut:#9fb0c9;--acc:#ffb454;--acc2:#57d9a3;--bad:#ff6b7a;--line:#2b3852;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.65}
+header{padding:28px 18px 8px;max-width:920px;margin:auto}
+h1{font-size:1.6rem;margin:.2em 0}
+.sub{color:var(--mut)}
+main{max-width:920px;margin:auto;padding:10px 14px 40px;display:grid;gap:16px}
+section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px}
+h2{font-size:1.15rem;margin:.1em 0 .5em}
+h3{font-size:1rem;margin:1em 0 .4em}
+.warn{background:#3a2418;border:1px solid #8a5a2b;border-radius:10px;padding:12px 14px;color:#ffd9ae}
+.warn b{color:var(--acc)}
+code,.mono{font-family:var(--mono);word-break:break-all;font-size:.92em}
+label{display:block;font-size:.92rem;color:var(--mut);margin:.6em 0 .25em}
+input[type=text],input[type=date],select{width:100%;padding:10px;border-radius:9px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font-size:1rem}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media(max-width:560px){.row{grid-template-columns:1fr}}
+button{background:var(--acc);color:#23160a;border:0;border-radius:9px;padding:11px 16px;font-weight:700;font-size:.98rem;cursor:pointer;margin:8px 6px 0 0}
+button.alt{background:transparent;color:var(--acc2);border:1px solid var(--acc2)}
+.toggles{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin-top:8px}
+.toggles label{display:flex;gap:8px;align-items:flex-start;background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px;color:var(--ink);margin:0;cursor:pointer}
+.toggles input{margin-top:4px;flex:none;width:18px;height:18px}
+.chain{display:grid;gap:0;margin-top:12px}
+.cert{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.cert.bad{border-color:var(--bad)}
+.cert .role{font-size:.75rem;letter-spacing:.08em;color:var(--acc2);font-weight:700}
+.cert h4{margin:.15em 0 .3em;font-size:1.02rem}
+.cert dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:0;font-size:.9rem}
+.cert dt{color:var(--mut)}
+.cert dd{margin:0;font-family:var(--mono);word-break:break-all}
+.link{text-align:center;color:var(--mut);padding:3px 0;font-size:.85rem}
+.verdict{border-radius:12px;padding:14px;margin-top:14px;font-weight:700}
+.verdict.ok{background:#12352a;border:1px solid var(--acc2);color:#b9f4dd}
+.verdict.err{background:#3d1820;border:1px solid var(--bad);color:#ffd2d8}
+table{width:100%;border-collapse:collapse;font-size:.92rem;margin-top:8px}
+th,td{border-bottom:1px solid var(--line);padding:7px 6px;text-align:left;vertical-align:top}
+th{color:var(--mut)}
+.code{font-family:var(--mono);color:var(--acc);white-space:nowrap}
+.ok{color:var(--acc2);font-weight:700}.err{color:var(--bad);font-weight:700}
+.tl{margin-top:10px;display:grid;gap:8px}
+.tlrow{display:grid;grid-template-columns:110px 1fr;gap:10px;align-items:center;font-size:.85rem}
+.tltrack{position:relative;background:var(--card2);border:1px solid var(--line);border-radius:7px;height:22px}
+.tlbar{position:absolute;top:3px;bottom:3px;border-radius:5px;background:var(--acc2);opacity:.75}
+.tlbar.expired{background:var(--bad)}
+.tlnow{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--acc)}
+footer{max-width:920px;margin:auto;padding:0 18px 36px;color:var(--mut);font-size:.88rem}
+small{color:var(--mut)}
+</style>
+</head>
+<body>
+<header>
+<h1>🔗 憑證信任鏈驗證實驗室</h1>
+<p class="sub">瀏覽器看到一張網站憑證時，到底在檢查什麼？這頁親手組一條 Root CA → 中繼 CA → 葉憑證的信任鏈，逐項跑真正的驗證邏輯：簽章、有效期、主機名稱（SAN）、基本限制與路徑長度、撤銷（CRL／OCSP）、信任錨——還可以勾選各種「搞破壞」開關，看它以什麼理由碼拒絕。</p>
+</header>
+<main>
+
+<section>
+<div class="warn"><b>⚠️ 玩具簽章，僅供教學：</b>真實 X.509 用 RSA／ECDSA 簽章與 SHA-256。本頁為了在單一檔案裡示範，用一個標明為玩具的雜湊（FNV-1a 變體）模擬「用發行者私鑰簽名」——<b>驗證邏輯是真的，密碼學不是</b>。不要把這裡的任何東西用在真實系統。</div>
+<h3>信任是怎麼傳遞的？</h3>
+<p>你的作業系統／瀏覽器內建一組<b>信任錨（trust store）</b>：幾百個 Root CA。網站送來葉憑證＋中繼憑證，瀏覽器要找到一條鏈：葉憑證由中繼 CA 簽、中繼由 Root 簽、Root 在信任錨裡且自簽。每一步都查：簽章對不對、過期沒、發行者是不是真的 CA、名稱對不對得上你連的主機、有沒有被撤銷。任何一項失敗，整條鏈就不可信。</p>
+</section>
+
+<section>
+<h2>① 組鏈並驗證</h2>
+<div class="row">
+<div><label for="hostIn">要連的主機名稱（hostname）</label><input id="hostIn" type="text" value="www.example.com"></div>
+<div><label for="dateIn">驗證日期（模擬「現在」）</label><input id="dateIn" type="date" value="2026-06-01"></div>
+</div>
+<div class="row">
+<div><label for="revMode">撤銷檢查方式</label>
+<select id="revMode">
+<option value="crl">CRL（憑證撤銷清單）</option>
+<option value="ocsp">OCSP（線上狀態查詢）</option>
+<option value="off">關閉（不查撤銷——危險示範）</option>
+</select></div>
+<div><label>&nbsp;</label><button id="runBtn" style="margin-top:0">重新驗證</button></div>
+</div>
+<h3>🧨 搞破壞開關（勾選後自動重新驗證）</h3>
+<div class="toggles" id="toggles">
+<label><input type="checkbox" id="tExpired"> 葉憑證已過期（有效期在過去）</label>
+<label><input type="checkbox" id="tNotYet"> 葉憑證尚未生效（notBefore 在未來）</label>
+<label><input type="checkbox" id="tTamper"> 簽發後竄改 SAN（偷加 evil.example.com）</label>
+<label><input type="checkbox" id="tRevokeInter"> 中繼 CA 被撤銷（金鑰外洩）</label>
+<label><input type="checkbox" id="tRevokeLeaf"> 葉憑證被撤銷</label>
+<label><input type="checkbox" id="tUntrusted"> Root 不在信任錨（自簽的野雞 CA）</label>
+<label><input type="checkbox" id="tPathLen"> 插入子 CA，違反中繼的 pathLen=0</label>
+<label><input type="checkbox" id="tNonCA"> 葉憑證由「非 CA」憑證簽發</label>
+</div>
+<div class="chain" id="chainView"></div>
+<div id="verdict"></div>
+<div id="checksView"></div>
+</section>
+
+<section>
+<h2>② 有效期時間軸</h2>
+<p>每張憑證的壽命：Root 最長（數十年）、中繼次之、葉憑證最短（現代公開 CA 上限約 398 天，且還在縮短）。橘色線是上方選的「現在」；把日期往後拉，看誰先過期。</p>
+<div class="tl" id="timeline"></div>
+<p><small>時間軸範圍 2024–2035。葉憑證過期是實務上最常見的 TLS 事故之一——所以自動化續期（ACME／Let's Encrypt）才這麼重要。</small></p>
+</section>
+
+<section>
+<h2>③ 交叉簽署：同一把中繼金鑰，兩條信任路徑</h2>
+<p>中繼 CA「範例中繼 CA」同時被 <b>Root A</b>（在信任錨裡）和 <b>Root B</b>（不在信任錨裡，例如新 CA 還沒被瀏覽器收錄）簽署——這叫<b>交叉簽署（cross-signing）</b>。驗證器要自己在憑證池裡搜尋路徑，找到一條通往信任錨的路就算通過。下面用路徑搜尋（DFS）列出所有候選路徑並逐條驗證：</p>
+<button id="crossBtn">搜尋所有信任路徑</button>
+<div id="crossView"></div>
+<p><small>Let's Encrypt 早期就是靠 IdenTrust 交叉簽署，才讓舊裝置也信任它；路徑建構（path building）做得好不好，直接決定某些裝置連不連得上。</small></p>
+</section>
+
+<section>
+<h2>④ 理由碼速查</h2>
+<table>
+<tr><th>理由碼</th><th>意思</th><th>實務對應</th></tr>
+<tr><td class="code">SIGNATURE_INVALID</td><td>簽章驗不過：內容被竄改或不是該發行者簽的</td><td>偽造／竄改憑證</td></tr>
+<tr><td class="code">EXPIRED / NOT_YET_VALID</td><td>不在有效期內</td><td>忘記續期、系統時鐘錯誤</td></tr>
+<tr><td class="code">HOSTNAME_MISMATCH</td><td>SAN 名稱與主機不符（萬用字元只涵蓋一層）</td><td>拿別站的憑證來用、MITM</td></tr>
+<tr><td class="code">NOT_CA</td><td>發行者基本限制 CA:FALSE</td><td>葉憑證冒充 CA 簽別人</td></tr>
+<tr><td class="code">PATH_LEN_EXCEEDED</td><td>CA 下方串了太多層子 CA</td><td>違反 pathLenConstraint</td></tr>
+<tr><td class="code">REVOKED</td><td>出現在 CRL 或 OCSP 回報 revoked</td><td>金鑰外洩後緊急撤銷</td></tr>
+<tr><td class="code">UNTRUSTED_ROOT</td><td>鏈頂端不在信任錨，或不是自簽 Root</td><td>自簽憑證警告畫面</td></tr>
+<tr><td class="code">ISSUER_MISMATCH</td><td>issuer 名稱與上一張 subject 對不上</td><td>拼錯鏈、缺中繼憑證</td></tr>
+</table>
+</section>
+</main>
+<footer>
+<p><b>免責聲明：</b>本頁為教育用途的互動示範。簽章為刻意簡化的玩具雜湊模擬，<b>不具任何密碼學強度</b>；驗證邏輯雖依 X.509／RFC 5280 的概念實作，但省略了許多真實細節（名稱限制、政策、演算法檢查、OCSP stapling 等）。不得用於真實系統的安全判斷。</p>
+</footer>
+<script>
+"use strict";
+/* ---------- Toy signature (LABELLED INSECURE — simulation only) ---------- */
+function toyHash(str){
+  let h1=0x811c9dc5,h2=0x01000193^0xdeadbeef;
+  for(let i=0;i<str.length;i++){
+    const c=str.charCodeAt(i);
+    h1=Math.imul(h1^c,0x01000193)>>>0;
+    h2=Math.imul(h2^(c+((h1>>>13)&0xff)),0x85ebca6b)>>>0;
+  }
+  return h1.toString(16).padStart(8,"0")+h2.toString(16).padStart(8,"0");
+}
+/* Simulated private keys: in reality only the issuer knows its secret.
+   Here the registry stands in for asymmetric crypto — toy only. */
+const KEY_SECRETS={
+  rootAKey:"toy-secret-root-a",rootBKey:"toy-secret-root-b",
+  interKey:"toy-secret-intermediate",subKey:"toy-secret-sub-ca",
+  leafKey:"toy-secret-leaf",neighborKey:"toy-secret-neighbor"
+};
+function canonical(cert){
+  return [cert.subject,cert.issuer,cert.serial,cert.notBefore,cert.notAfter,
+    cert.isCA?"CA":"LEAF",cert.pathLen===null||cert.pathLen===undefined?"-":cert.pathLen,
+    (cert.san||[]).join(","),cert.keyId].join("|");
+}
+function toySign(issuerKeyId,cert){
+  const secret=KEY_SECRETS[issuerKeyId];
+  if(!secret)throw new Error("unknown issuer key "+issuerKeyId);
+  return toyHash(secret+"::"+canonical(cert));
+}
+function issueCert(fields){
+  const cert={san:[],isCA:false,pathLen:null,...fields};
+  cert.signature=toySign(cert.issuerKeyId,cert);
+  return cert;
+}
+function verifySignature(cert,issuerCert){
+  if(!cert||!issuerCert)return false;
+  try{return toySign(issuerCert.keyId,cert)===cert.signature;}catch(e){return false;}
+}
+/* ---------- Hostname / SAN matching ---------- */
+function hostnameMatches(pattern,host){
+  if(!pattern||!host)return false;
+  pattern=String(pattern).toLowerCase();host=String(host).toLowerCase();
+  if(pattern.startsWith("*.")){
+    const suffix=pattern.slice(1); /* ".example.com" */
+    if(!host.endsWith(suffix))return false;
+    const left=host.slice(0,host.length-suffix.length);
+    return left.length>0&&!left.includes("."); /* wildcard = exactly one label */
+  }
+  return pattern===host;
+}
+function sanMatches(sanList,host){return (sanList||[]).some(p=>hostnameMatches(p,host));}
+/* ---------- Chain validation (the real logic) ---------- */
+function validateChain(chain,opts){
+  opts=opts||{};
+  const at=opts.at?new Date(opts.at):new Date();
+  const trustStore=opts.trustStore||[];
+  const revoked=new Set(opts.revoked||[]);
+  const ocsp=opts.ocsp||{};
+  const checkRevocation=opts.checkRevocation!==false;
+  const revMode=opts.revMode||"crl";
+  const errors=[],checks=[];
+  const fail=(code,cert,message)=>{errors.push({code,subject:cert?cert.subject:"(chain)",message});};
+  const record=(cert,check,ok,detail)=>checks.push({subject:cert?cert.subject:"(chain)",check,ok,detail});
+  if(!Array.isArray(chain)||chain.length===0){
+    fail("EMPTY_CHAIN",null,"沒有提供任何憑證");
+    return {valid:false,errors,checks};
+  }
+  const leaf=chain[0],root=chain[chain.length-1];
+  chain.forEach((cert,i)=>{
+    /* validity period */
+    const nb=new Date(cert.notBefore),na=new Date(cert.notAfter);
+    if(at<nb){fail("NOT_YET_VALID",cert,`尚未生效（notBefore ${cert.notBefore}）`);record(cert,"有效期",false,"尚未生效");}
+    else if(at>na){fail("EXPIRED",cert,`已過期（notAfter ${cert.notAfter}）`);record(cert,"有效期",false,"已過期");}
+    else record(cert,"有效期",true,`${cert.notBefore} ~ ${cert.notAfter}`);
+    /* revocation */
+    if(checkRevocation&&revMode!=="off"){
+      let isRevoked=false,via="";
+      if(revMode==="crl"&&revoked.has(cert.serial)){isRevoked=true;via="CRL";}
+      if(revMode==="ocsp"&&ocsp[cert.serial]==="revoked"){isRevoked=true;via="OCSP";}
+      if(isRevoked){fail("REVOKED",cert,`已被撤銷（經 ${via} 查詢）`);record(cert,"撤銷狀態",false,via+" 回報 revoked");}
+      else record(cert,"撤銷狀態",true,revMode.toUpperCase()+" 查無撤銷紀錄");
+    }else record(cert,"撤銷狀態",true,"未檢查（已關閉）");
+    /* linkage + signature + CA constraints, against the issuer above */
+    const issuer=i+1<chain.length?chain[i+1]:null;
+    if(issuer){
+      if(cert.issuer!==issuer.subject){
+        fail("ISSUER_MISMATCH",cert,`issuer「${cert.issuer}」≠ 上一張 subject「${issuer.subject}」`);
+        record(cert,"發行者連結",false,"名稱對不上");
+      }else record(cert,"發行者連結",true,"issuer = "+issuer.subject);
+      const sigOk=verifySignature(cert,issuer);
+      if(!sigOk)fail("SIGNATURE_INVALID",cert,"簽章驗證失敗：內容可能被竄改，或不是此發行者簽的");
+      record(cert,"簽章",sigOk,sigOk?"以發行者金鑰驗證通過":"驗證失敗");
+      if(!issuer.isCA){
+        fail("NOT_CA",issuer,`發行者「${issuer.subject}」基本限制 CA:FALSE，不能簽發憑證`);
+        record(issuer,"基本限制",false,"CA:FALSE 卻簽了憑證");
+      }
+    }
+    /* path length: CA certs strictly below this cert (excluding leaf) */
+    if(cert.isCA&&cert.pathLen!==null&&cert.pathLen!==undefined){
+      const caBelow=chain.slice(1,i).filter(c=>c.isCA).length;
+      if(caBelow>cert.pathLen){
+        fail("PATH_LEN_EXCEEDED",cert,`pathLen=${cert.pathLen}，但下方串了 ${caBelow} 層子 CA`);
+        record(cert,"路徑長度",false,`下方 ${caBelow} 層 > pathLen ${cert.pathLen}`);
+      }else record(cert,"路徑長度",true,`下方 ${caBelow} 層 ≤ pathLen ${cert.pathLen}`);
+    }
+  });
+  /* trust anchor: root must be self-signed and in the trust store */
+  const selfSigned=root.subject===root.issuer&&verifySignature(root,root);
+  record(root,"自簽 Root",selfSigned,selfSigned?"subject=issuer 且簽章自洽":"不是自簽憑證");
+  if(!selfSigned)fail("UNTRUSTED_ROOT",root,"鏈頂端不是自簽 Root（可能缺上層憑證）");
+  else if(!trustStore.includes(root.subject)){
+    fail("UNTRUSTED_ROOT",root,`Root「${root.subject}」不在信任錨（trust store）裡`);
+    record(root,"信任錨",false,"不在 trust store");
+  }else record(root,"信任錨",true,"在 trust store 內");
+  /* hostname against leaf SAN */
+  if(opts.hostname){
+    const ok=sanMatches(leaf.san,opts.hostname);
+    if(!ok)fail("HOSTNAME_MISMATCH",leaf,`SAN [${(leaf.san||[]).join(", ")||"無"}] 不涵蓋主機 ${opts.hostname}`);
+    record(leaf,"主機名稱",ok,ok?opts.hostname+" 符合 SAN":opts.hostname+" 不在 SAN 內");
+  }
+  return {valid:errors.length===0,errors,checks};
+}
+/* ---------- Path building over a cert pool (cross-signing) ---------- */
+function findPaths(leaf,pool){
+  const paths=[];
+  function dfs(chain,seen){
+    const cur=chain[chain.length-1];
+    if(cur.subject===cur.issuer&&verifySignature(cur,cur)){paths.push([...chain]);return;}
+    for(const cand of pool){
+      if(seen.has(cand.serial))continue;
+      if(cand.subject!==cur.issuer)continue;
+      if(!verifySignature(cur,cand))continue;
+      seen.add(cand.serial);chain.push(cand);dfs(chain,seen);chain.pop();seen.delete(cand.serial);
+    }
+  }
+  dfs([leaf],new Set([leaf.serial]));
+  return paths;
+}
+function findValidPath(leaf,pool,opts){
+  const paths=findPaths(leaf,pool);
+  for(const p of paths){const r=validateChain(p,opts);if(r.valid)return {path:p,result:r,allPaths:paths};}
+  return {path:null,result:null,allPaths:paths};
+}
+/* ---------- Scenario construction ---------- */
+const NAMES={rootA:"範例 Root CA A",rootB:"範例 Root CA B",inter:"範例中繼 CA",sub:"範例 子 CA",leaf:"www.example.com",neighbor:"鄰居的葉憑證"};
+function makeRootA(){return issueCert({subject:NAMES.rootA,issuer:NAMES.rootA,serial:"ROOT-A-001",notBefore:"2024-01-01",notAfter:"2034-01-01",isCA:true,pathLen:null,keyId:"rootAKey",issuerKeyId:"rootAKey"});}
+function makeRootB(){return issueCert({subject:NAMES.rootB,issuer:NAMES.rootB,serial:"ROOT-B-001",notBefore:"2024-01-01",notAfter:"2034-01-01",isCA:true,pathLen:null,keyId:"rootBKey",issuerKeyId:"rootBKey"});}
+function makeInterByA(pathLen){return issueCert({subject:NAMES.inter,issuer:NAMES.rootA,serial:"INTER-A-001",notBefore:"2025-01-01",notAfter:"2028-01-01",isCA:true,pathLen:pathLen===undefined?0:pathLen,keyId:"interKey",issuerKeyId:"rootAKey"});}
+function makeInterByB(){return issueCert({subject:NAMES.inter,issuer:NAMES.rootB,serial:"INTER-B-001",notBefore:"2025-01-01",notAfter:"2028-01-01",isCA:true,pathLen:0,keyId:"interKey",issuerKeyId:"rootBKey"});}
+function makeLeaf(over){
+  return issueCert({subject:NAMES.leaf,issuer:NAMES.inter,serial:"LEAF-001",notBefore:"2025-06-01",notAfter:"2026-12-31",
+    isCA:false,pathLen:null,san:["example.com","www.example.com","*.example.com"],keyId:"leafKey",issuerKeyId:"interKey",...(over||{})});
+}
+function buildScenario(flags){
+  flags=flags||{};
+  const rootA=makeRootA(),inter=makeInterByA(0);
+  let leaf=makeLeaf(
+    flags.expired?{notBefore:"2024-06-01",notAfter:"2025-05-31"}:
+    flags.notYet?{notBefore:"2027-01-01",notAfter:"2027-12-31"}:{});
+  if(flags.tamper){leaf={...leaf,san:[...leaf.san,"evil.example.com"]};} /* edited AFTER signing */
+  const revoked=[],ocsp={};
+  if(flags.revokeInter){revoked.push(inter.serial);ocsp[inter.serial]="revoked";}
+  if(flags.revokeLeaf){revoked.push(leaf.serial);ocsp[leaf.serial]="revoked";}
+  const trustStore=flags.untrusted?[NAMES.rootB]:[NAMES.rootA];
+  let chain;
+  if(flags.pathLen){
+    const sub=issueCert({subject:NAMES.sub,issuer:NAMES.inter,serial:"SUB-001",notBefore:"2025-06-01",notAfter:"2027-06-01",isCA:true,pathLen:0,keyId:"subKey",issuerKeyId:"interKey"});
+    const leafBySub=makeLeaf({issuer:NAMES.sub,issuerKeyId:"subKey",
+      ...(flags.expired?{notBefore:"2024-06-01",notAfter:"2025-05-31"}:flags.notYet?{notBefore:"2027-01-01",notAfter:"2027-12-31"}:{})});
+    leaf=flags.tamper?{...leafBySub,san:[...leafBySub.san,"evil.example.com"]}:leafBySub;
+    if(flags.revokeLeaf){revoked.length=0;revoked.push(leaf.serial);ocsp[leaf.serial]="revoked";if(flags.revokeInter){revoked.push(inter.serial);ocsp[inter.serial]="revoked";}}
+    chain=[leaf,sub,inter,rootA];
+  }else if(flags.nonCA){
+    const neighbor=issueCert({subject:NAMES.neighbor,issuer:NAMES.inter,serial:"NEIGHBOR-001",notBefore:"2025-06-01",notAfter:"2026-12-31",isCA:false,pathLen:null,san:["neighbor.example.com"],keyId:"neighborKey",issuerKeyId:"interKey"});
+    const leafByNeighbor=makeLeaf({issuer:NAMES.neighbor,issuerKeyId:"neighborKey",
+      ...(flags.expired?{notBefore:"2024-06-01",notAfter:"2025-05-31"}:flags.notYet?{notBefore:"2027-01-01",notAfter:"2027-12-31"}:{})});
+    leaf=flags.tamper?{...leafByNeighbor,san:[...leafByNeighbor.san,"evil.example.com"]}:leafByNeighbor;
+    if(flags.revokeLeaf){revoked.length=0;revoked.push(leaf.serial);ocsp[leaf.serial]="revoked";if(flags.revokeInter){revoked.push(inter.serial);ocsp[inter.serial]="revoked";}}
+    chain=[leaf,neighbor,inter,rootA];
+  }else{
+    chain=[leaf,inter,rootA];
+  }
+  return {chain,trustStore,revoked,ocsp};
+}
+function crossSignPool(){
+  const leaf=makeLeaf();
+  const pool=[makeInterByA(0),makeInterByB(),makeRootA(),makeRootB()];
+  return {leaf,pool,trustStore:[NAMES.rootA]};
+}
+/* ---------- UI ---------- */
+const $=id=>document.getElementById(id);
+function roleOf(chain,i){
+  if(i===0)return "葉憑證 LEAF";
+  if(i===chain.length-1)return "ROOT CA（信任錨候選）";
+  return chain[i].isCA?"中繼 CA INTERMEDIATE":"非 CA 憑證";
+}
+function render(){
+  const flags={expired:$("tExpired").checked,notYet:$("tNotYet").checked,tamper:$("tTamper").checked,
+    revokeInter:$("tRevokeInter").checked,revokeLeaf:$("tRevokeLeaf").checked,untrusted:$("tUntrusted").checked,
+    pathLen:$("tPathLen").checked,nonCA:$("tNonCA").checked};
+  const sc=buildScenario(flags);
+  const revMode=$("revMode").value;
+  const res=validateChain(sc.chain,{hostname:$("hostIn").value.trim(),at:$("dateIn").value||"2026-06-01",
+    trustStore:sc.trustStore,revoked:sc.revoked,ocsp:sc.ocsp,revMode,checkRevocation:revMode!=="off"});
+  const badSubjects=new Set(res.errors.map(e=>e.subject));
+  $("chainView").innerHTML=sc.chain.map((c,i)=>`
+    ${i>0?'<div class="link">▲ 由上一張簽發（issuer ↑）</div>':""}
+    <div class="cert${badSubjects.has(c.subject)?" bad":""}">
+      <div class="role">${roleOf(sc.chain,i)}</div>
+      <h4>${c.subject}</h4>
+      <dl>
+        <dt>issuer</dt><dd>${c.issuer}</dd>
+        <dt>serial</dt><dd>${c.serial}</dd>
+        <dt>有效期</dt><dd>${c.notBefore} ~ ${c.notAfter}</dd>
+        <dt>基本限制</dt><dd>CA:${c.isCA?"TRUE":"FALSE"}${c.isCA&&c.pathLen!==null?"，pathLen="+c.pathLen:""}</dd>
+        ${c.san&&c.san.length?`<dt>SAN</dt><dd>${c.san.join(", ")}</dd>`:""}
+        <dt>玩具簽章</dt><dd>${c.signature}</dd>
+      </dl>
+    </div>`).join("");
+  $("verdict").innerHTML=res.valid
+    ?`<div class="verdict ok">✅ 驗證通過：這條鏈可信，瀏覽器會顯示鎖頭。</div>`
+    :`<div class="verdict err">⛔ 驗證失敗（${res.errors.length} 個問題）：<br>${res.errors.map(e=>`<span class="code">${e.code}</span> — ${e.subject}：${e.message}`).join("<br>")}</div>`;
+  $("checksView").innerHTML=`<h3>逐項檢查</h3><table><tr><th>憑證</th><th>檢查</th><th>結果</th><th>細節</th></tr>${
+    res.checks.map(c=>`<tr><td>${c.subject}</td><td>${c.check}</td><td class="${c.ok?"ok":"err"}">${c.ok?"✓":"✗"}</td><td>${c.detail}</td></tr>`).join("")}</table>`;
+  renderTimeline(sc.chain,$("dateIn").value||"2026-06-01");
+}
+function renderTimeline(chain,atStr){
+  const t0=new Date("2024-01-01").getTime(),t1=new Date("2035-01-01").getTime();
+  const pct=d=>Math.max(0,Math.min(100,(new Date(d).getTime()-t0)/(t1-t0)*100));
+  const now=pct(atStr);
+  $("timeline").innerHTML=chain.map(c=>{
+    const l=pct(c.notBefore),w=Math.max(1,pct(c.notAfter)-l);
+    const expired=new Date(atStr)>new Date(c.notAfter)||new Date(atStr)<new Date(c.notBefore);
+    return `<div class="tlrow"><div>${c.subject}</div><div class="tltrack"><div class="tlbar${expired?" expired":""}" style="left:${l}%;width:${w}%"></div><div class="tlnow" style="left:${now}%"></div></div></div>`;
+  }).join("")+`<div class="tlrow"><div></div><div><small>2024　　　　　　　　　　橘線 = 驗證日期 ${atStr}　　　　　　　　　　2035</small></div></div>`;
+}
+$("crossBtn").onclick=()=>{
+  const {leaf,pool,trustStore}=crossSignPool();
+  const opts={hostname:"www.example.com",at:$("dateIn").value||"2026-06-01",trustStore,revMode:"crl"};
+  const {path,allPaths}=findValidPath(leaf,pool,opts);
+  $("crossView").innerHTML=`<p>找到 <b>${allPaths.length}</b> 條候選路徑：</p>`+allPaths.map((p,i)=>{
+    const r=validateChain(p,opts);
+    return `<div class="cert" style="margin-top:8px"><div class="role">路徑 ${i+1}</div>
+      <div class="mono">${p.map(c=>c.subject).join(" → ")}</div>
+      <div class="${r.valid?"ok":"err"}">${r.valid?"✅ 有效（通往信任錨）":"⛔ 無效："+r.errors.map(e=>e.code).join(", ")}</div></div>`;
+  }).join("")+`<p>${path?'<span class="ok">✓ 驗證器選出有效路徑，連線放行。</span>':'<span class="err">✗ 沒有任何有效路徑。</span>'}</p>`;
+};
+["tExpired","tNotYet","tTamper","tRevokeInter","tRevokeLeaf","tUntrusted","tPathLen","tNonCA","revMode"].forEach(id=>$(id).addEventListener("change",render));
+$("runBtn").onclick=render;
+$("hostIn").addEventListener("change",render);
+$("dateIn").addEventListener("change",render);
+render();
+
+window.__app={toyHash,toySign,canonical,issueCert,verifySignature,hostnameMatches,sanMatches,validateChain,findPaths,findValidPath,buildScenario,crossSignPool,makeRootA,makeRootB,makeInterByA,makeInterByB,makeLeaf,NAMES};
+</script>
+</body>
+</html>
